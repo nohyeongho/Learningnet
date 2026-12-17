@@ -1275,7 +1275,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       .filter-controls {
         width: 100%;
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: auto 1fr 1fr;
         gap: 8px;
       }
       .select-control {
@@ -1432,6 +1432,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <span>아이콘을 클릭해 제품군별로 모아보세요</span>
           </div>
           <div class="filter-controls">
+            <select id="workTypeSelect" class="select-control" aria-label="작업 구분 선택">
+              <option value="">전체</option>
+              <option value="disassembly">분해</option>
+              <option value="assembly">조립</option>
+              <option value="etc">기타</option>
+            </select>
             <select id="subCategorySelect" class="select-control" aria-label="세부제품 선택">
               <option value="">세부제품 전체</option>
             </select>
@@ -1662,6 +1668,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         generalQuery: "",
         scope: "all",
         category: null, // null = initial state (not yet selected), "" = ALL selected
+        workType: "",
         subCategory: "",
         sort: "newest",
       };
@@ -1680,6 +1687,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         categoryRail: document.getElementById("categoryRail"),
         railPrevBtn: document.getElementById("railPrevBtn"),
         railNextBtn: document.getElementById("railNextBtn"),
+        workTypeSelect: document.getElementById("workTypeSelect"),
         subCategorySelect: document.getElementById("subCategorySelect"),
         sortSelect: document.getElementById("sortSelect"),
         activeFilters: document.getElementById("activeFilters"),
@@ -1879,6 +1887,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         const filtered = DATA.filter((item) => {
           if (state.category && item.category !== state.category) return false;
+          if (state.workType === "disassembly" && !item.title.includes("분해")) return false;
+          if (state.workType === "assembly" && !item.title.includes("조립")) return false;
+          if (state.workType === "etc" && (item.title.includes("분해") || item.title.includes("조립"))) return false;
           if (state.subCategory && item.subCategory !== state.subCategory) return false;
 
           if (mq) {
@@ -1951,6 +1962,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             },
           });
         }
+        if (state.workType) {
+          const workLabel = { disassembly: "분해", assembly: "조립", etc: "기타" }[state.workType];
+          tags.push({
+            label: `구분: ${workLabel}`,
+            onClear: () => {
+              state.workType = "";
+              el.workTypeSelect.value = "";
+            },
+          });
+        }
         if (state.subCategory) {
           tags.push({
             label: `세부제품: ${state.subCategory}`,
@@ -1985,6 +2006,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           state.modelQuery.trim() ||
           state.generalQuery.trim() ||
           state.category !== null ||
+          state.workType ||
           state.subCategory
         );
       }
@@ -2433,6 +2455,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         });
       });
 
+      el.workTypeSelect.addEventListener("change", () => {
+        state.workType = el.workTypeSelect.value;
+        renderResults();
+      });
+
       el.subCategorySelect.addEventListener("change", () => {
         state.subCategory = el.subCategorySelect.value;
         renderResults();
@@ -2448,6 +2475,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         state.generalQuery = "";
         state.scope = "all";
         state.category = null;
+        state.workType = "";
         state.subCategory = "";
         state.sort = "newest";
 
@@ -2455,6 +2483,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         el.clearModelBtn.hidden = true;
         el.generalInput.value = "";
         el.clearGeneralBtn.hidden = true;
+        el.workTypeSelect.value = "";
         el.sortSelect.value = "newest";
         el.scopePills.forEach((p) => p.classList.toggle("active", p.dataset.scope === "all"));
 
