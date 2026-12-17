@@ -2076,6 +2076,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
           card.querySelectorAll("[data-model]").forEach((btn) => {
             btn.addEventListener("click", () => {
+              clearCategoryFilterIfSet();
+              clearGeneralSearchIfSet();
               state.modelQuery = btn.dataset.model;
               el.modelInput.value = btn.dataset.model;
               el.clearModelBtn.hidden = false;
@@ -2086,6 +2088,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
           card.querySelectorAll("[data-tag]").forEach((btn) => {
             btn.addEventListener("click", () => {
+              clearCategoryFilterIfSet();
+              clearModelSearchIfSet();
               state.generalQuery = btn.dataset.tag;
               el.generalInput.value = btn.dataset.tag;
               el.clearGeneralBtn.hidden = false;
@@ -2214,6 +2218,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         },
         onSelect: (item) => {
           clearCategoryFilterIfSet();
+          clearGeneralSearchIfSet();
           state.modelQuery = item.value;
           el.modelInput.value = item.value;
           el.clearModelBtn.hidden = false;
@@ -2270,6 +2275,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         },
         onSelect: (item) => {
           clearCategoryFilterIfSet();
+          clearModelSearchIfSet();
           state.generalQuery = item.value;
           el.generalInput.value = item.value;
           el.clearGeneralBtn.hidden = false;
@@ -2299,6 +2305,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           btn.textContent = m;
           btn.addEventListener("click", () => {
             closeModal();
+            clearCategoryFilterIfSet();
+            clearGeneralSearchIfSet();
             state.modelQuery = m;
             el.modelInput.value = m;
             el.clearModelBtn.hidden = false;
@@ -2317,6 +2325,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             btn.textContent = `#${t}`;
             btn.addEventListener("click", () => {
               closeModal();
+              clearCategoryFilterIfSet();
+              clearModelSearchIfSet();
               state.generalQuery = t;
               el.generalInput.value = t;
               el.clearGeneralBtn.hidden = false;
@@ -2357,10 +2367,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
 
+      function clearModelSearchIfSet() {
+        if (state.modelQuery) {
+          state.modelQuery = "";
+          el.modelInput.value = "";
+          el.clearModelBtn.hidden = true;
+          hideSuggestions(el.modelSuggestions, el.modelInput);
+        }
+      }
+
+      function clearGeneralSearchIfSet() {
+        if (state.generalQuery) {
+          state.generalQuery = "";
+          el.generalInput.value = "";
+          el.clearGeneralBtn.hidden = true;
+          hideSuggestions(el.generalSuggestions, el.generalInput);
+        }
+      }
+
       // Inputs & Controls
       el.modelInput.addEventListener("input", () => {
         if (el.modelInput.value.trim()) {
           clearCategoryFilterIfSet();
+          clearGeneralSearchIfSet();
         }
         state.modelQuery = el.modelInput.value;
         el.clearModelBtn.hidden = !state.modelQuery;
@@ -2379,6 +2408,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       el.generalInput.addEventListener("input", () => {
         if (el.generalInput.value.trim()) {
           clearCategoryFilterIfSet();
+          clearModelSearchIfSet();
         }
         state.generalQuery = el.generalInput.value;
         el.clearGeneralBtn.hidden = !state.generalQuery;
