@@ -1,0 +1,6 @@
+# Reference HTML & extracted asset folder (already embedded as Base64 in index.html)
+가전.html
+가전 구독 혜택 비교와 베스트 랭킹 모음 _ LG전자 구독_files/
+__pycache__/
+*.pyc
+~$*
