@@ -114,6 +114,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <title>배움마당 영상 검색</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- 구글 시트 API 연결 지연을 줄이기 위해 사전 연결(preconnect)을 수행한다 -->
+  <link rel="preconnect" href="https://docs.google.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
@@ -1516,7 +1518,143 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   </script>
   <script>
     (function () {
-      const DATA = Array.isArray(window.LEARNING_DATA) ? window.LEARNING_DATA : [];
+      const BASE_DATA = Array.isArray(window.LEARNING_DATA) ? window.LEARNING_DATA : [];
+      const SHEET_ID = "17YIrkX4XhpRGWv6t0XRl0hf_WID5x1qGeVmwsC-MQRQ";
+      const SHEET_CACHE_KEY = `learningnet_sheet_cache_v1_${SHEET_ID}`;
+      const SHEET_GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq`;
+      // 구글 시트 Apps Script 웹 앱 배포 URL(.../exec)을 입력하면 조회/검색 이력이 시트에 자동 저장된다
+      const LOG_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzEFgBRtj2S2KeLEAyp-tITGVKNXfDATaLZxBVjSbrNFWm3RJErwkJHXNFoH7qmT5Ec1g/exec";
+      const LOG_RETRY_QUEUE_KEY = `learningnet_log_queue_v1_${SHEET_ID}`;
+
+      // 기존 내장 데이터와 URL 난독화 규칙(XOR 7)을 일치시켜 재생 기능을 그대로 유지한다
+      function encodeToken(rawUrl) {
+        if (!rawUrl) return "";
+        return Array.from(rawUrl, (ch) => String.fromCharCode(ch.charCodeAt(0) ^ 7)).join("");
+      }
+
+      function parseModels(rawValue) {
+        if (rawValue === null || rawValue === undefined) return [];
+        const parts = String(rawValue).replace(/\r/g, "\n").split(/[,\n]+/);
+        const seen = new Set();
+        const result = [];
+        parts.forEach((part) => {
+          const cleaned = part.trim();
+          if (cleaned && !seen.has(cleaned)) {
+            seen.add(cleaned);
+            result.push(cleaned);
+          }
+        });
+        return result;
+      }
+
+      function parseTags(rawValue) {
+        if (rawValue === null || rawValue === undefined) return [];
+        const parts = String(rawValue).split("#");
+        const seen = new Set();
+        const result = [];
+        parts.forEach((part) => {
+          const cleaned = part.trim();
+          if (cleaned && !seen.has(cleaned)) {
+            seen.add(cleaned);
+            result.push(cleaned);
+          }
+        });
+        return result;
+      }
+
+      function formatSheetDate(cell) {
+        if (!cell) return "";
+        if (cell.f) return String(cell.f).trim().slice(0, 10);
+        const val = cell.v;
+        if (val === null || val === undefined) return "";
+        const str = String(val).trim();
+        const match = str.match(/^Date\((\d+),(\d+),(\d+)/);
+        if (match) {
+          const y = match[1];
+          const m = String(Number(match[2]) + 1).padStart(2, "0");
+          const d = String(Number(match[3])).padStart(2, "0");
+          return `${y}-${m}-${d}`;
+        }
+        return str.slice(0, 10);
+      }
+
+      function parseSheetTable(table) {
+        const rows = table && Array.isArray(table.rows) ? table.rows : [];
+        const items = [];
+        rows.forEach((row, idx) => {
+          const cells = row && Array.isArray(row.c) ? row.c : [];
+          const getText = (i) => (cells[i] && cells[i].v !== null && cells[i].v !== undefined ? String(cells[i].v).trim() : "");
+          const title = getText(2);
+          if (!title) return;
+
+          const durCell = cells[5];
+          const durationSec = durCell && typeof durCell.v === "number" && !Number.isNaN(durCell.v)
+            ? Math.round(durCell.v)
+            : null;
+          const rawUrl = getText(3);
+          const id = getText(8) || String(idx + 1);
+
+          items.push({
+            id,
+            category: getText(0),
+            subCategory: getText(1),
+            title,
+            token: encodeToken(rawUrl),
+            uploadDate: formatSheetDate(cells[4]),
+            durationSec,
+            models: parseModels(getText(6)),
+            tags: parseTags(getText(7)),
+            subCategoryCode: getText(10),
+          });
+        });
+        return items;
+      }
+
+      // 동일 콘텐츠ID가 다른 제품군/세부제품에 중복 등록된 경우에도 누락 없이 병합하기 위해 복합 키를 사용한다
+      function makeMergeKey(item, occurrenceMap) {
+        const baseKey = `${item.id}::${item.category || ""}::${item.subCategory || ""}`;
+        const count = (occurrenceMap.get(baseKey) || 0) + 1;
+        occurrenceMap.set(baseKey, count);
+        return `${baseKey}::${count}`;
+      }
+
+      // 내장 데이터를 기본으로 보존하면서, 시트에 있는 동일 항목은 최신 내용으로 덮어쓰고 신규 항목은 추가한다
+      function mergeLearningData(baseItems, sheetItems) {
+        if (!Array.isArray(sheetItems) || sheetItems.length === 0) return baseItems.slice();
+        const mergedMap = new Map();
+        const baseOcc = new Map();
+        baseItems.forEach((item) => {
+          if (item && item.id) mergedMap.set(makeMergeKey(item, baseOcc), item);
+        });
+        const sheetOcc = new Map();
+        sheetItems.forEach((item) => {
+          if (item && item.id) mergedMap.set(makeMergeKey(item, sheetOcc), item);
+        });
+        return Array.from(mergedMap.values());
+      }
+
+      function readSheetCache() {
+        try {
+          const raw = localStorage.getItem(SHEET_CACHE_KEY);
+          if (!raw) return [];
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+          console.warn("로컬 시트 캐시를 읽지 못했습니다:", err);
+          return [];
+        }
+      }
+
+      function writeSheetCache(items) {
+        try {
+          localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify(items));
+        } catch (err) {
+          console.warn("로컬 시트 캐시를 저장하지 못했습니다:", err);
+        }
+      }
+
+      // 초기 0ms 렌더링을 위해 내장 데이터 + 직전 캐시를 즉시 병합한다
+      let DATA = mergeLearningData(BASE_DATA, readSheetCache());
 
       // Product SVG Illustrations (Clean product-style vector icons)
       const PRODUCT_ICONS = {
@@ -1709,48 +1847,58 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       };
 
       // Precompute indexes
-      const modelCountMap = new Map();
-      const categoryCountMap = new Map();
-      const subCategoryCountMap = new Map();
-      const tagCountMap = new Map();
+      let uniqueModels = [];
+      let uniqueCategories = [];
+      let uniqueSubCategories = [];
+      let uniqueTags = [];
 
-      DATA.forEach((item) => {
-        if (item.category) {
-          categoryCountMap.set(item.category, (categoryCountMap.get(item.category) || 0) + 1);
-        }
-        if (item.subCategory) {
-          subCategoryCountMap.set(item.subCategory, (subCategoryCountMap.get(item.subCategory) || 0) + 1);
-        }
-        const seenModels = new Set();
-        item.models.forEach((m) => {
-          if (!seenModels.has(m)) {
-            seenModels.add(m);
-            modelCountMap.set(m, (modelCountMap.get(m) || 0) + 1);
+      // 시트 동기화로 DATA가 갱신될 때 자동완성·카테고리 집계를 즉시 재계산한다
+      function rebuildIndexes() {
+        const modelCountMap = new Map();
+        const categoryCountMap = new Map();
+        const subCategoryCountMap = new Map();
+        const tagCountMap = new Map();
+
+        DATA.forEach((item) => {
+          if (item.category) {
+            categoryCountMap.set(item.category, (categoryCountMap.get(item.category) || 0) + 1);
           }
-        });
-        const seenTags = new Set();
-        item.tags.forEach((t) => {
-          if (!seenTags.has(t)) {
-            seenTags.add(t);
-            tagCountMap.set(t, (tagCountMap.get(t) || 0) + 1);
+          if (item.subCategory) {
+            subCategoryCountMap.set(item.subCategory, (subCategoryCountMap.get(item.subCategory) || 0) + 1);
           }
+          const seenModels = new Set();
+          item.models.forEach((m) => {
+            if (!seenModels.has(m)) {
+              seenModels.add(m);
+              modelCountMap.set(m, (modelCountMap.get(m) || 0) + 1);
+            }
+          });
+          const seenTags = new Set();
+          item.tags.forEach((t) => {
+            if (!seenTags.has(t)) {
+              seenTags.add(t);
+              tagCountMap.set(t, (tagCountMap.get(t) || 0) + 1);
+            }
+          });
         });
-      });
 
-      const uniqueModels = Array.from(modelCountMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => a.value.localeCompare(b.value, "ko"));
+        uniqueModels = Array.from(modelCountMap.entries())
+          .map(([value, count]) => ({ value, count }))
+          .sort((a, b) => a.value.localeCompare(b.value, "ko"));
 
-      const uniqueCategories = Array.from(categoryCountMap.entries())
-        .sort((a, b) => a[0].localeCompare(b[0], "ko"));
+        uniqueCategories = Array.from(categoryCountMap.entries())
+          .sort((a, b) => a[0].localeCompare(b[0], "ko"));
 
-      const uniqueSubCategories = Array.from(subCategoryCountMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => a.value.localeCompare(b.value, "ko"));
+        uniqueSubCategories = Array.from(subCategoryCountMap.entries())
+          .map(([value, count]) => ({ value, count }))
+          .sort((a, b) => a.value.localeCompare(b.value, "ko"));
 
-      const uniqueTags = Array.from(tagCountMap.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, "ko"));
+        uniqueTags = Array.from(tagCountMap.entries())
+          .map(([value, count]) => ({ value, count }))
+          .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, "ko"));
+      }
+
+      rebuildIndexes();
 
       function escapeHtml(str) {
         return String(str)
@@ -1796,9 +1944,108 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         return Array.from(token, (ch) => String.fromCharCode(ch.charCodeAt(0) ^ 7)).join("");
       }
 
+      function readLogQueue() {
+        try {
+          const raw = localStorage.getItem(LOG_RETRY_QUEUE_KEY);
+          if (!raw) return [];
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (err) {
+          console.warn("이력 대기열을 읽지 못했습니다:", err);
+          return [];
+        }
+      }
+
+      function writeLogQueue(items) {
+        try {
+          // 저장 공간 초과를 막기 위해 최대 200건까지만 보관한다
+          localStorage.setItem(LOG_RETRY_QUEUE_KEY, JSON.stringify(items.slice(-200)));
+        } catch (err) {
+          console.warn("이력 대기열을 저장하지 못했습니다:", err);
+        }
+      }
+
+      function sendLogPayload(payload) {
+        // file:// 환경에서도 preflight 없이 전송하기 위해 text/plain + no-cors를 사용한다
+        return fetch(LOG_WEBAPP_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        });
+      }
+
+      async function flushLogRetryQueue() {
+        if (!LOG_WEBAPP_URL) return;
+        const queue = readLogQueue();
+        if (queue.length === 0) return;
+        try {
+          await sendLogPayload({ items: queue });
+          writeLogQueue([]);
+        } catch (err) {
+          console.warn("대기 중인 조회 이력 재전송 실패:", err);
+        }
+      }
+
+      function logActivity(entry) {
+        if (!LOG_WEBAPP_URL) return;
+        const payload = {
+          timestamp: new Date().toISOString(),
+          action: entry.action || "",
+          category: entry.category || "",
+          subCategory: entry.subCategory || "",
+          contentId: entry.contentId || "",
+          title: entry.title || "",
+          query: entry.query || "",
+          resultCount: entry.resultCount !== undefined ? entry.resultCount : null,
+        };
+        sendLogPayload(payload).catch((err) => {
+          console.warn("조회 이력 전송 실패(로컬 대기열 보관):", err);
+          const queue = readLogQueue();
+          queue.push(payload);
+          writeLogQueue(queue);
+        });
+      }
+
+      let searchLogTimer = null;
+      let lastLoggedSearchKey = "";
+      function scheduleSearchLog(action, rawQuery, immediate = false) {
+        clearTimeout(searchLogTimer);
+        const query = String(rawQuery || "").trim();
+        if (!query) return;
+
+        const commit = () => {
+          const dedupKey = `${action}::${query}::${state.scope}`;
+          if (dedupKey === lastLoggedSearchKey) return;
+          lastLoggedSearchKey = dedupKey;
+          logActivity({
+            action,
+            category: state.category || "",
+            subCategory: state.subCategory || "",
+            query: action === "키워드검색" && state.scope !== "all" ? `[${state.scope}] ${query}` : query,
+            resultCount: getFilteredItems().length,
+          });
+        };
+
+        if (immediate) {
+          commit();
+        } else {
+          // 타이핑 중 매 글자마다 시트에 기록되는 것을 막기 위해 입력이 멈춘 뒤 기록한다
+          searchLogTimer = setTimeout(commit, 1500);
+        }
+      }
+
       function openVideo(item) {
         const targetUrl = decodeVideoUrl(item.token);
         if (!targetUrl) return;
+        logActivity({
+          action: "영상재생",
+          category: item.category,
+          subCategory: item.subCategory,
+          contentId: item.id,
+          title: item.title,
+        });
         window.open(targetUrl, "_blank", "noopener,noreferrer");
       }
 
@@ -1844,6 +2091,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             renderCategoryRail();
             renderSubCategoryOptions();
             renderResults();
+            if (state.category !== null) {
+              logActivity({
+                action: "제품군선택",
+                category: state.category || "전체",
+                resultCount: getFilteredItems().length,
+              });
+            }
           });
           frag.appendChild(btn);
         });
@@ -2302,6 +2556,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           el.generalInput.value = item.value;
           el.clearGeneralBtn.hidden = false;
           renderResults();
+          scheduleSearchLog("키워드검색", item.value, true);
         },
       });
 
@@ -2309,6 +2564,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       let currentModalItem = null;
       function openModal(item) {
         currentModalItem = item;
+        logActivity({
+          action: "상세조회",
+          category: item.category,
+          subCategory: item.subCategory,
+          contentId: item.id,
+          title: item.title,
+        });
         el.modalBadges.innerHTML = `<span class="breadcrumb-badge">${getCategoryIcon(item.category)}<span>${escapeHtml(item.category)} &rsaquo; ${escapeHtml(item.subCategory)}</span></span>`;
         el.modalTitle.textContent = item.title;
         const duration = formatDuration(item.durationSec);
@@ -2416,6 +2678,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         state.modelQuery = el.modelInput.value;
         el.clearModelBtn.hidden = !state.modelQuery;
         renderResults();
+        scheduleSearchLog("모델검색", state.modelQuery, false);
       });
 
       el.clearModelBtn.addEventListener("click", () => {
@@ -2435,6 +2698,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         state.generalQuery = el.generalInput.value;
         el.clearGeneralBtn.hidden = !state.generalQuery;
         renderResults();
+        scheduleSearchLog("키워드검색", state.generalQuery, false);
       });
 
       el.clearGeneralBtn.addEventListener("click", () => {
@@ -2495,11 +2759,92 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       el.resetAllBtn.addEventListener("click", resetAll);
       el.emptyResetBtn.addEventListener("click", resetAll);
 
+      // file:// 환경에서도 CORS 차단 없이 초고속으로 시트를 읽기 위해 JSONP 방식을 사용한다
+      function fetchSheetDataFast(timeoutMs = 8000) {
+        return new Promise((resolve, reject) => {
+          const cbName = `__learningSheetCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const script = document.createElement("script");
+          let settled = false;
+
+          const cleanup = () => {
+            if (script.parentNode) script.parentNode.removeChild(script);
+            try {
+              delete window[cbName];
+            } catch (_) {
+              window[cbName] = undefined;
+            }
+          };
+
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error("구글 시트 응답 시간 초과"));
+          }, timeoutMs);
+
+          window[cbName] = (res) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            if (!res || res.status !== "ok" || !res.table) {
+              reject(new Error("구글 시트 데이터 형식이 올바르지 않습니다."));
+              return;
+            }
+            resolve(parseSheetTable(res.table));
+          };
+
+          script.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            reject(new Error("구글 시트 네트워크 연결 실패 또는 접근 권한 없음"));
+          };
+
+          const tqx = encodeURIComponent(`out:json;responseHandler:${cbName}`);
+          script.src = `${SHEET_GVIZ_BASE}?tqx=${tqx}&_=${Date.now()}`;
+          script.async = true;
+          document.head.appendChild(script);
+        });
+      }
+
+      async function syncWithGoogleSheet() {
+        try {
+          const sheetItems = await fetchSheetDataFast();
+          if (sheetItems.length === 0) return;
+
+          writeSheetCache(sheetItems);
+          const merged = mergeLearningData(BASE_DATA, sheetItems);
+          // 변경 사항이 있을 때만 DOM을 다시 그려 불필요한 리렌더링을 막는다
+          if (JSON.stringify(merged) === JSON.stringify(DATA)) return;
+
+          const prevCount = DATA.length;
+          DATA = merged;
+          rebuildIndexes();
+          el.totalCountBadge.textContent = `전체 ${DATA.length}건`;
+          renderCategoryRail();
+          renderSubCategoryOptions();
+          renderResults();
+
+          const diff = DATA.length - prevCount;
+          showToast(diff > 0
+            ? `구글 시트에서 새 영상 ${diff}건이 반영되었습니다.`
+            : "구글 시트 최신 내용이 반영되었습니다.");
+        } catch (err) {
+          console.warn("구글 시트 자동 동기화 실패:", err);
+          showToast("시트 자동 동기화 실패 (저장된 데이터로 표시 중)");
+        }
+      }
+
       // Init
       el.totalCountBadge.textContent = `전체 ${DATA.length}건`;
       renderCategoryRail();
       renderSubCategoryOptions();
       renderResults();
+      syncWithGoogleSheet();
+      flushLogRetryQueue();
+      window.addEventListener("online", flushLogRetryQueue);
     })();
   </script>
 </body>
