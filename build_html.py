@@ -365,7 +365,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      font-size: 0.84rem;
+      font-size: 0.94rem;
       font-weight: 600;
       color: var(--slate-700);
     }
@@ -394,7 +394,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: transparent;
       color: var(--text-sub);
       font-family: inherit;
-      font-size: 0.73rem;
+      font-size: 0.82rem;
       font-weight: 600;
       padding: 4px 10px;
       border-radius: 999px;
@@ -582,17 +582,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     .rail-title {
-      font-size: 0.84rem;
+      font-size: 0.94rem;
       font-weight: 600;
       color: var(--slate-700);
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
     }
 
     .rail-title span {
       font-weight: 400;
-      font-size: 0.78rem;
+      font-size: 0.85rem;
       color: var(--text-sub);
     }
 
@@ -755,11 +756,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     .cat-icon-label {
-      font-size: 0.78rem;
+      font-size: 0.88rem;
       font-weight: 500;
       color: var(--slate-700);
       text-align: center;
-      line-height: 1.25;
+      line-height: 1.28;
       word-break: keep-all;
     }
 
@@ -776,14 +777,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     .select-control {
-      height: 36px;
+      height: 38px;
       padding: 0 12px;
       border-radius: 10px;
       border: 1px solid var(--slate-300);
       background: var(--card);
       color: var(--text-main);
       font-family: inherit;
-      font-size: 0.83rem;
+      font-size: 0.92rem;
       font-weight: 500;
       cursor: pointer;
     }
@@ -812,9 +813,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 11px;
+      padding: 5px 12px;
       border-radius: 999px;
-      font-size: 0.78rem;
+      font-size: 0.86rem;
       font-weight: 600;
       background: var(--primary-tint);
       color: var(--primary-dark);
@@ -1406,7 +1407,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         height: 38px;
       }
       .cat-icon-label {
-        font-size: 0.72rem;
+        font-size: 0.82rem;
       }
       .video-card {
         padding: 15px 14px;
