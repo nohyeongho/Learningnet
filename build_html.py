@@ -4,6 +4,9 @@ import re
 from pathlib import Path
 import openpyxl
 
+# 배움마당 Google Apps Script 웹 앱 배포 URL (JSONP 시트 조회 + ?mode=log 이력 기록)
+GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzmXti5B86V4iQxs27T8vTPF26ne0KGEvvVmVFm0BxNlN4lMwBVLrFQejPm3r78LJy9rw/exec"
+
 
 CATEGORY_IMAGE_FILES = {
     "AV": "home-audio_20260928_134546.png",
@@ -240,6 +243,63 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       color: var(--primary);
       background: var(--primary-tint);
       border: 1px solid rgba(165, 0, 52, 0.14);
+    }
+
+    .sync-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      color: var(--text-sub);
+      background: var(--slate-50);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .sync-badge:hover {
+      background: var(--slate-100);
+      color: var(--text-main);
+    }
+
+    .sync-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      flex-shrink: 0;
+    }
+
+    .sync-badge.live .sync-dot {
+      background: var(--success);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+    }
+
+    .sync-badge.live {
+      color: #047857;
+      background: rgba(16, 185, 129, 0.08);
+      border-color: rgba(16, 185, 129, 0.25);
+    }
+
+    .sync-badge.cached .sync-dot {
+      background: var(--warning);
+    }
+
+    .sync-badge.syncing .sync-dot {
+      background: var(--primary);
+      animation: pulseDot 1s infinite ease-in-out;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 0.35; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.15); }
     }
 
     /* Main */
@@ -1350,6 +1410,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>
       </div>
       <div class="header-meta">
+        <button type="button" class="sync-badge" id="syncStatusBtn" title="구글 시트 연동 상태 (클릭하여 재동기화)">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span id="syncStatusText">내장 데이터</span>
+        </button>
         <span class="total-badge" id="totalCountBadge">전체 0건</span>
         <button type="button" class="btn-ghost" id="resetAllBtn" title="모든 검색 조건 초기화">초기화</button>
       </div>
@@ -1515,10 +1579,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <script>
     window.LEARNING_DATA = __LEARNING_DATA__;
     window.PRODUCT_IMAGES = __PRODUCT_IMAGES__;
+    window.GAS_WEBAPP_URL = __GAS_WEBAPP_URL__;
   </script>
   <script>
     (function () {
       const BASE_DATA = Array.isArray(window.LEARNING_DATA) ? window.LEARNING_DATA : [];
+      const GAS_WEBAPP_URL = (window.GAS_WEBAPP_URL || "").trim();
       const SHEET_ID = "17YIrkX4XhpRGWv6t0XRl0hf_WID5x1qGeVmwsC-MQRQ";
       const SHEET_CACHE_KEY = `learningnet_sheet_cache_v1_${SHEET_ID}`;
       const SHEET_GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq`;
@@ -1812,6 +1878,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       };
 
       const el = {
+        syncStatusBtn: document.getElementById("syncStatusBtn"),
+        syncStatusText: document.getElementById("syncStatusText"),
         totalCountBadge: document.getElementById("totalCountBadge"),
         resetAllBtn: document.getElementById("resetAllBtn"),
         emptyResetBtn: document.getElementById("emptyResetBtn"),
@@ -1965,9 +2033,64 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
 
-      function sendLogPayload(payload) {
+      function sendLogViaJsonp(targetUrl, entry, timeoutMs = 5000) {
+        return new Promise((resolve, reject) => {
+          const cbName = `__learningLogCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const script = document.createElement("script");
+          let settled = false;
+
+          const cleanup = () => {
+            if (script.parentNode) script.parentNode.removeChild(script);
+            try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+          };
+
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error("Log JSONP timeout"));
+          }, timeoutMs);
+
+          window[cbName] = (res) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            if (res && res.ok) resolve(res);
+            else reject(new Error("Log JSONP rejected"));
+          };
+
+          script.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            reject(new Error("Log JSONP network error"));
+          };
+
+          const params = new URLSearchParams({
+            mode: "log",
+            timestamp: entry.timestamp || new Date().toISOString(),
+            action: entry.action || "",
+            category: entry.category || "",
+            subCategory: entry.subCategory || "",
+            contentId: entry.contentId || "",
+            title: entry.title || "",
+            query: entry.query || "",
+            resultCount: entry.resultCount !== undefined && entry.resultCount !== null ? String(entry.resultCount) : "",
+            callback: cbName,
+            _: String(Date.now()),
+          });
+          const sep = targetUrl.includes("?") ? "&" : "?";
+          script.src = `${targetUrl}${sep}${params.toString()}`;
+          script.async = true;
+          document.head.appendChild(script);
+        });
+      }
+
+      function sendLogViaPost(targetUrl, payload) {
         // file:// 환경에서도 preflight 없이 전송하기 위해 text/plain + no-cors를 사용한다
-        return fetch(LOG_WEBAPP_URL, {
+        return fetch(targetUrl, {
           method: "POST",
           mode: "no-cors",
           headers: { "Content-Type": "text/plain;charset=UTF-8" },
@@ -1976,12 +2099,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         });
       }
 
+      async function sendLogPayload(payload) {
+        const targetUrl = LOG_WEBAPP_URL || GAS_WEBAPP_URL;
+        if (!targetUrl) return;
+        // 단건 로그는 302 리다이렉트 유실이 없는 JSONP GET을 먼저 시도하고, 실패 시 POST로 폴백한다
+        if (!Array.isArray(payload.items)) {
+          try {
+            await sendLogViaJsonp(targetUrl, payload);
+            return;
+          } catch (_) {
+            // 구버전 doPost 전용 스크립트일 수 있으므로 POST로 폴백
+          }
+        }
+        return sendLogViaPost(targetUrl, payload);
+      }
+
       async function flushLogRetryQueue() {
-        if (!LOG_WEBAPP_URL) return;
+        const targetUrl = LOG_WEBAPP_URL || GAS_WEBAPP_URL;
+        if (!targetUrl) return;
         const queue = readLogQueue();
         if (queue.length === 0) return;
         try {
-          await sendLogPayload({ items: queue });
+          await sendLogViaPost(targetUrl, { items: queue });
           writeLogQueue([]);
         } catch (err) {
           console.warn("대기 중인 조회 이력 재전송 실패:", err);
@@ -1989,7 +2128,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
 
       function logActivity(entry) {
-        if (!LOG_WEBAPP_URL) return;
+        if (!LOG_WEBAPP_URL && !GAS_WEBAPP_URL) return;
         const payload = {
           timestamp: new Date().toISOString(),
           action: entry.action || "",
@@ -2759,8 +2898,91 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       el.resetAllBtn.addEventListener("click", resetAll);
       el.emptyResetBtn.addEventListener("click", resetAll);
 
+      function setSyncStatus(mode, text, titleText) {
+        el.syncStatusBtn.classList.remove("live", "cached", "syncing");
+        if (mode) el.syncStatusBtn.classList.add(mode);
+        el.syncStatusText.textContent = text;
+        if (titleText) el.syncStatusBtn.title = titleText;
+      }
+
+      function parseGasRows(rows) {
+        if (!Array.isArray(rows)) return [];
+        const items = [];
+        rows.forEach((r, idx) => {
+          if (!Array.isArray(r)) return;
+          const title = String(r[2] || "").trim();
+          if (!title) return;
+          const rawDuration = r[5];
+          const durationSec = rawDuration !== "" && rawDuration !== null && rawDuration !== undefined && !Number.isNaN(Number(rawDuration))
+            ? Math.round(Number(rawDuration))
+            : null;
+          items.push({
+            id: String(r[8] || "").trim() || String(idx + 1),
+            category: String(r[0] || "").trim(),
+            subCategory: String(r[1] || "").trim(),
+            title,
+            token: encodeToken(String(r[3] || "").trim()),
+            uploadDate: String(r[4] || "").trim().slice(0, 10),
+            durationSec,
+            models: parseModels(r[6]),
+            tags: parseTags(r[7]),
+            subCategoryCode: String(r[10] || "").trim(),
+          });
+        });
+        return items;
+      }
+
+      function fetchGasSheetJsonp(timeoutMs = 5500) {
+        return new Promise((resolve, reject) => {
+          if (!GAS_WEBAPP_URL) {
+            reject(new Error("GAS_WEBAPP_URL 미설정"));
+            return;
+          }
+          const cbName = `__learningGasCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const script = document.createElement("script");
+          let settled = false;
+
+          const cleanup = () => {
+            if (script.parentNode) script.parentNode.removeChild(script);
+            try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+          };
+
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error("GAS JSONP 응답 시간 초과"));
+          }, timeoutMs);
+
+          window[cbName] = (res) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            if (!res || res.status !== "success" || !Array.isArray(res.data)) {
+              reject(new Error("GAS 데이터 형식이 올바르지 않습니다."));
+              return;
+            }
+            resolve(parseGasRows(res.data));
+          };
+
+          script.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            reject(new Error("GAS 네트워크 연결 실패"));
+          };
+
+          const sep = GAS_WEBAPP_URL.includes("?") ? "&" : "?";
+          script.src = `${GAS_WEBAPP_URL}${sep}callback=${encodeURIComponent(cbName)}&_=${Date.now()}`;
+          script.async = true;
+          document.head.appendChild(script);
+        });
+      }
+
       // file:// 환경에서도 CORS 차단 없이 초고속으로 시트를 읽기 위해 JSONP 방식을 사용한다
-      function fetchSheetDataFast(timeoutMs = 8000) {
+      function fetchSheetDataFast(timeoutMs = 6000) {
         return new Promise((resolve, reject) => {
           const cbName = `__learningSheetCb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           const script = document.createElement("script");
@@ -2809,15 +3031,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         });
       }
 
-      async function syncWithGoogleSheet() {
+      async function syncWithGoogleSheet(manual = false) {
+        setSyncStatus("syncing", "연동 중...", "구글 시트에서 최신 데이터를 확인 중입니다.");
         try {
-          const sheetItems = await fetchSheetDataFast();
-          if (sheetItems.length === 0) return;
+          let sheetItems = [];
+          try {
+            sheetItems = await fetchGasSheetJsonp();
+          } catch (_) {
+            sheetItems = await fetchSheetDataFast();
+          }
+          if (sheetItems.length === 0) {
+            setSyncStatus("cached", readSheetCache().length > 0 ? "사내망·캐시" : "사내망·내장", "시트 데이터가 비어 있어 저장된 데이터를 사용 중입니다.");
+            return;
+          }
 
           writeSheetCache(sheetItems);
           const merged = mergeLearningData(BASE_DATA, sheetItems);
+          setSyncStatus("live", "실시간 연동", `구글 시트 실시간 연동 완료 (${merged.length}건)`);
+
           // 변경 사항이 있을 때만 DOM을 다시 그려 불필요한 리렌더링을 막는다
-          if (JSON.stringify(merged) === JSON.stringify(DATA)) return;
+          if (JSON.stringify(merged) === JSON.stringify(DATA)) {
+            if (manual) showToast(`최신 상태입니다 (${DATA.length}건).`);
+            return;
+          }
 
           const prevCount = DATA.length;
           DATA = merged;
@@ -2832,10 +3068,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             ? `구글 시트에서 새 영상 ${diff}건이 반영되었습니다.`
             : "구글 시트 최신 내용이 반영되었습니다.");
         } catch (err) {
-          console.warn("구글 시트 자동 동기화 실패:", err);
-          showToast("시트 자동 동기화 실패 (저장된 데이터로 표시 중)");
+          console.warn("구글 시트 자동 동기화 실패(사내망/오프라인 폴백):", err);
+          const hasCache = readSheetCache().length > 0;
+          setSyncStatus(
+            "cached",
+            hasCache ? "사내망·캐시" : "사내망·내장",
+            hasCache
+              ? "외부 시트 연결이 제한되어 최근 캐시 데이터를 사용 중입니다."
+              : "외부 시트 연결이 제한되어 내장 엑셀 데이터로 동작 중입니다."
+          );
+          if (manual) {
+            showToast(hasCache ? "외부 연결 제한: 캐시 데이터로 동작 중입니다." : "외부 연결 제한: 내장 데이터로 동작 중입니다.");
+          }
         }
       }
+
+      el.syncStatusBtn.addEventListener("click", () => {
+        syncWithGoogleSheet(true);
+      });
 
       // Init
       el.totalCountBadge.textContent = `전체 ${DATA.length}건`;
@@ -2860,10 +3110,12 @@ def main():
 
     json_text = json.dumps(items, ensure_ascii=False).replace("</script>", "<\\/script>")
     images_text = json.dumps(cat_images, ensure_ascii=False).replace("</script>", "<\\/script>")
+    gas_url_text = json.dumps(GAS_WEBAPP_URL, ensure_ascii=False).replace("</script>", "<\\/script>")
     final_html = (
         HTML_TEMPLATE
         .replace("__LEARNING_DATA__", json_text)
         .replace("__PRODUCT_IMAGES__", images_text)
+        .replace("__GAS_WEBAPP_URL__", gas_url_text)
     )
 
     out_path = base_dir / "index.html"

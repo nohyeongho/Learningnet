@@ -37,6 +37,51 @@ function formatKoreanTimestamp_(isoString) {
   return Utilities.formatDate(date, "Asia/Seoul", "yyyy-MM-dd HH:mm:ss");
 }
 
+function doGet(e) {
+  const params = (e && e.parameter) ? e.parameter : {};
+  const callback = params.callback;
+  let result;
+
+  if (params.action) {
+    const lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(10000);
+      const sheet = getOrCreateLogSheet_();
+      const row = [
+        formatKoreanTimestamp_(params.timestamp),
+        String(params.action || ""),
+        String(params.category || ""),
+        String(params.subCategory || ""),
+        String(params.contentId || ""),
+        String(params.title || ""),
+        String(params.query || ""),
+        params.resultCount !== undefined && params.resultCount !== null && params.resultCount !== ""
+          ? Number(params.resultCount)
+          : "",
+      ];
+      sheet.getRange(sheet.getLastRow() + 1, 1, 1, LOG_HEADERS.length).setValues([row]);
+      result = { ok: true, count: 1 };
+    } catch (err) {
+      result = { ok: false, error: String(err) };
+    } finally {
+      lock.releaseLock();
+    }
+  } else {
+    result = { ok: true, message: "Logger Web App is running" };
+  }
+
+  const json = JSON.stringify(result);
+  if (callback) {
+    const safeCb = String(callback).replace(/[^a-zA-Z0-9_.$]/g, "");
+    return ContentService
+      .createTextOutput(`${safeCb}(${json})`)
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService
+    .createTextOutput(json)
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
 function doPost(e) {
   // 여러 사용자가 동시에 조회해도 행이 겹치거나 누락되지 않도록 스크립트 잠금을 건다
   const lock = LockService.getScriptLock();
