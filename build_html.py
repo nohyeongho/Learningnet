@@ -28,6 +28,24 @@ CATEGORY_IMAGE_FILES = {
     "제습/가습기": "제습기_20261019_132317.png",
     "청소기": "청소기_20261026_160018.png",
     "프로젝터": "projectors_20260928_134546.png",
+    # 향후 시트에 추가될 수 있는 제품군용 사전 매핑
+    "노트북": "노트북_20261029_171915.png",
+    "PC": "노트북_20261029_171915.png",
+    "일체형데스크톱": "일체형데스크톱_20261019_131848.png",
+    "의류건조기": "의류건조기_20261019_132055.png",
+    "건조기": "건조기_20261026_160018.png",
+    "세탁건조기": "세탁건조기2_20261026_155115.png",
+    "와인셀러": "winecellar_20260928_140154.png",
+    "신발관리기": "신발관리기2_20261019_132055.png",
+    "홈브루": "lg-homebrew_20260928_140154.png",
+    "가습기": "가습기_20261026_160018.png",
+    "가습공기청정기": "가습공기청정기_20260930_153956.png",
+    "스탠바이미": "스탠바이미_20261019_131953.png",
+    "선풍기": "fan_20260928_140615.png",
+    "바스에어시스템": "바스에어시스템_20261019_132317.png",
+    "환기시스템": "환기시스템_20261019_132317.png",
+    "뷰티의료기": "뷰티의료기_20261027_135733.png",
+    "조리기기": "조리기기_20261026_160019.png",
 }
 
 
@@ -1857,14 +1875,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </svg>`
       };
 
-      const FALLBACK_ICON = PRODUCT_ICONS[""];
+      const FALLBACK_ICON = `<svg viewBox="0 0 48 48" fill="none">
+        <rect x="8" y="8" width="14" height="14" rx="4" fill="#a50034" fill-opacity="0.14" stroke="#a50034" stroke-width="2"/>
+        <rect x="26" y="8" width="14" height="14" rx="4" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
+        <rect x="8" y="26" width="14" height="14" rx="4" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
+        <rect x="26" y="26" width="14" height="14" rx="4" fill="#f1f5f9" stroke="#475569" stroke-width="2"/>
+      </svg>`;
       const PRODUCT_IMAGES = window.PRODUCT_IMAGES || {};
 
       function getCategoryIcon(category) {
-        if (category && PRODUCT_IMAGES[category]) {
+        if (!category) return PRODUCT_ICONS[""];
+        if (PRODUCT_IMAGES[category]) {
           return `<img class="cat-prod-img" src="${PRODUCT_IMAGES[category]}" alt="" loading="lazy" />`;
         }
-        return PRODUCT_ICONS[category] || FALLBACK_ICON;
+        const compact = category.replace(/\s+/g, "");
+        if (PRODUCT_IMAGES[compact]) {
+          return `<img class="cat-prod-img" src="${PRODUCT_IMAGES[compact]}" alt="" loading="lazy" />`;
+        }
+        return PRODUCT_ICONS[category] || PRODUCT_ICONS[compact] || FALLBACK_ICON;
       }
 
       const state = {
