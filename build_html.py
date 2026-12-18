@@ -1589,7 +1589,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const SHEET_CACHE_KEY = `learningnet_sheet_cache_v1_${SHEET_ID}`;
       const SHEET_GVIZ_BASE = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq`;
       // 구글 시트 Apps Script 웹 앱 배포 URL(.../exec)을 입력하면 조회/검색 이력이 시트에 자동 저장된다
-      const LOG_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzEFgBRtj2S2KeLEAyp-tITGVKNXfDATaLZxBVjSbrNFWm3RJErwkJHXNFoH7qmT5Ec1g/exec";
+      const LOG_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbxMb9HPwSFVlCdE03VuVKeN1jndSN3W60iaWx1pjEwCneX9M44rTDFKHqTvXEqKCMSmAQ/exec";
       const LOG_RETRY_QUEUE_KEY = `learningnet_log_queue_v1_${SHEET_ID}`;
 
       // 기존 내장 데이터와 URL 난독화 규칙(XOR 7)을 일치시켜 재생 기능을 그대로 유지한다
